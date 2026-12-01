@@ -524,8 +524,31 @@ export class StickyBallEngine {
       return true;
     };
 
-    const isClear = (x: number, z: number, pad: number): boolean => {
-      if (Math.hypot(x - -4, z - 18) < 3.0) return false;
+    const isClear = (x: number, z: number, pad: number, tier: ItemTier): boolean => {
+      // Clear immediate spawn radius around player ball (-4, 18)
+      if (Math.hypot(x - -4, z - 18) < 3.6 + pad) return false;
+
+      // Keep the starting camera sightline corridor behind/around the ball completely unobstructed
+      if (
+        x > -10.5 - pad &&
+        x < 2.5 + pad &&
+        z > 15.0 - pad &&
+        z < 30.5 + pad
+      ) {
+        return false;
+      }
+
+      // Keep taller/larger items (Tier 2+) out of the immediate starter runway ahead of the ball
+      if (
+        tier >= 2 &&
+        x > -9.5 - pad &&
+        x < 2.5 + pad &&
+        z > 5.0 - pad &&
+        z < 18.0 + pad
+      ) {
+        return false;
+      }
+
       for (const d of LOW_DIVIDERS) {
         if (Math.abs(x - d.cx) < d.hx + pad + 0.7 && Math.abs(z - d.cz) < d.hz + pad + 0.7) {
           return false;
@@ -633,7 +656,7 @@ export class StickyBallEngine {
         const margin = bp.pickupRadius + 2.6;
         const x = -HALF_W + margin + Math.random() * (ARENA_W - margin * 2);
         const z = -HALF_D + margin + Math.random() * (ARENA_D - margin * 2);
-        if (isClear(x, z, bp.pickupRadius)) {
+        if (isClear(x, z, bp.pickupRadius, bp.tier)) {
           spawnItem(kind, x, z, Math.random() * Math.PI * 2);
           placed++;
         }
