@@ -213,21 +213,23 @@ const ACCENT_COLORS = [
 // =========================================================================
 
 export class ItemAssetLibrary {
-  public readonly satinMat: THREE.MeshStandardMaterial;
+  public readonly satinMat: THREE.MeshPhysicalMaterial;
   public readonly metalMat: THREE.MeshStandardMaterial;
   private geoCache = new Map<string, { satin?: THREE.BufferGeometry; metal?: THREE.BufferGeometry }>();
 
   constructor() {
-    this.satinMat = new THREE.MeshStandardMaterial({
+    this.satinMat = new THREE.MeshPhysicalMaterial({
       vertexColors: true,
-      roughness: 0.34,
-      metalness: 0.05,
+      roughness: 0.36,
+      metalness: 0.04,
+      clearcoat: 0.34,
+      clearcoatRoughness: 0.24,
       side: THREE.FrontSide,
     });
     this.metalMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.18,
-      metalness: 0.88,
+      roughness: 0.16,
+      metalness: 0.9,
       side: THREE.FrontSide,
     });
   }
@@ -882,6 +884,49 @@ export function createWoodDesktopTexture(maxAnisotropy: number): {
   return { map, bumpMap };
 }
 
+export function createStudioSkyDome(): THREE.Mesh {
+  const geo = new THREE.SphereGeometry(220, 28, 18);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      topColor: { value: new THREE.Color(0x5b86b8) },
+      horizonColor: { value: new THREE.Color(0xcbd9ea) },
+      bottomColor: { value: new THREE.Color(0x8fa3ba) },
+      sunDir: { value: new THREE.Vector3(44, 34, 24).normalize() },
+      sunGlowColor: { value: new THREE.Color(0xffe6b8) },
+    },
+    vertexShader: `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 horizonColor;
+      uniform vec3 bottomColor;
+      uniform vec3 sunDir;
+      uniform vec3 sunGlowColor;
+      varying vec3 vWorldDir;
+      void main() {
+        vec3 d = normalize(vWorldDir);
+        float h = d.y;
+        vec3 col = h >= 0.0
+          ? mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.65))
+          : mix(horizonColor, bottomColor, pow(clamp(-h, 0.0, 1.0), 0.7));
+        float sunAmt = max(dot(d, sunDir), 0.0);
+        col += sunGlowColor * (pow(sunAmt, 6.0) * 0.28 + pow(sunAmt, 42.0) * 0.45);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
 export function createCuttingMatTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -1184,26 +1229,28 @@ export const HAZARD_TRACK_SAMPLES: ReadonlyArray<{ x: number; z: number }> =
 export function buildDeskArena(maxAnisotropy: number, lib: ItemAssetLibrary): THREE.Group {
   const arena = new THREE.Group();
 
-  // 1. Main Wooden Desktop (100 x 70) with tactile grain bump map
+  // 1. Main Wooden Desktop (100 x 70) with satin-varnish clearcoat & tactile grain bump map
   const { map: woodTex, bumpMap: woodBump } = createWoodDesktopTexture(maxAnisotropy);
   const deskMesh = new THREE.Mesh(
     new THREE.BoxGeometry(ARENA_W, 3.0, ARENA_D),
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: woodTex,
       bumpMap: woodBump,
-      bumpScale: 0.045,
-      roughness: 0.54,
-      metalness: 0.04,
+      bumpScale: 0.055,
+      roughness: 0.56,
+      metalness: 0.03,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.34,
     }),
   );
   deskMesh.position.y = -1.5;
   deskMesh.receiveShadow = true;
   arena.add(deskMesh);
 
-  // Exterior floor apron
+  // Exterior floor apron (deeper cool studio floor so the warm sunlit desk pops!)
   const roomFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(360, 360),
-    new THREE.MeshBasicMaterial({ color: 0xb6c7da }),
+    new THREE.MeshBasicMaterial({ color: 0x8ea3ba }),
   );
   roomFloor.rotation.x = -Math.PI / 2;
   roomFloor.position.y = -18;

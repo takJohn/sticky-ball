@@ -18,6 +18,7 @@ import {
   createContactShadowTexture,
   createGlowRingTexture,
   createStickyBallTexture,
+  createStudioSkyDome,
   createWindupHazard,
   type HazardVisual,
   type ItemBlueprint,
@@ -159,6 +160,7 @@ export class StickyBallEngine {
   private chargeRingMat!: THREE.MeshBasicMaterial;
 
   // World & entities
+  private skyDome!: THREE.Mesh;
   private arenaGroup!: THREE.Group;
   private items: DeskItem[] = [];
   private attachedHistory: DeskItem[] = [];
@@ -167,10 +169,13 @@ export class StickyBallEngine {
   private hazardVel = new THREE.Vector3();
   private hazardAngle = 0;
 
-  // InstancedMesh for ALL pulsing absorbable rings (1 draw call total!)
+  // InstancedMesh for ALL pulsing absorbable rings + grounded item contact AO (1 draw call each!)
   private glowRingTex!: THREE.CanvasTexture;
+  private contactShadowTex!: THREE.CanvasTexture;
   private ringInstanced!: THREE.InstancedMesh;
   private ringMat!: THREE.MeshBasicMaterial;
+  private itemShadowInstanced!: THREE.InstancedMesh;
+  private itemShadowMat!: THREE.MeshBasicMaterial;
 
   // InstancedMesh pool for ALL burst particles (1 draw call total, zero GC!)
   private particleInstanced!: THREE.InstancedMesh;
@@ -260,7 +265,7 @@ export class StickyBallEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.AgXToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75),
     );
@@ -273,23 +278,25 @@ export class StickyBallEngine {
 
     container.appendChild(this.renderer.domElement);
 
-    // Scene & crisp sunlit studio backdrop (distant linear fog keeps desk 100% haze-free)
+    // Scene & sunlit studio sky dome (distant linear fog keeps desk crisp)
     this.scene = new THREE.Scene();
-    const bgHex = 0xcad9ea;
+    const bgHex = 0xcbd9ea;
     this.scene.background = new THREE.Color(bgHex);
-    this.scene.fog = new THREE.Fog(bgHex, 78, 210);
+    this.scene.fog = new THREE.Fog(bgHex, 85, 220);
+    this.skyDome = createStudioSkyDome();
+    this.scene.add(this.skyDome);
 
     // Camera
     const aspect =
       (container.clientWidth || window.innerWidth) /
       Math.max(1, container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(56, aspect, 0.25, 260);
+    this.camera = new THREE.PerspectiveCamera(56, aspect, 0.25, 280);
 
-    // Restrained studio environment reflection so metals gleam without washing out shadows
+    // Tight studio environment reflection for metallic glints without lifting shadows
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
     this.scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
-    this.scene.environmentIntensity = 0.36;
+    this.scene.environmentIntensity = 0.24;
     roomEnv.dispose();
     pmremGenerator.dispose();
 
@@ -336,40 +343,42 @@ export class StickyBallEngine {
   }
 
   private setupLighting(): void {
-    // Balanced cool sky + warm wood ground bounce (keeps shadow side rich, not bleached)
-    const hemi = new THREE.HemisphereLight(0xc2dfff, 0x7c4d2b, 0.42);
+    // Low, deep shadow-side fill (cool sky + dark walnut bounce) for punchy diorama contrast
+    const hemi = new THREE.HemisphereLight(0x6b9bd2, 0x3b2212, 0.24);
     hemi.position.set(0, 50, 0);
     this.scene.add(hemi);
 
-    // Sculpted afternoon sunlight with crisp 2048x2048 shadows across the 100 x 70 desk
-    const keyLight = new THREE.DirectionalLight(0xfff0d4, 2.15);
-    keyLight.position.set(38, 44, 28);
+    // Punchy raking golden-afternoon sunlight with crisp 2048x2048 shadows across the 100 x 70 desk
+    const keyLight = new THREE.DirectionalLight(0xffe7bd, 3.1);
+    keyLight.position.set(44, 34, 24);
     keyLight.castShadow = !this.isSoftwareGl;
     keyLight.shadow.mapSize.width = 2048;
     keyLight.shadow.mapSize.height = 2048;
     keyLight.shadow.camera.near = 10;
-    keyLight.shadow.camera.far = 145;
-    keyLight.shadow.camera.left = -58;
-    keyLight.shadow.camera.right = 58;
-    keyLight.shadow.camera.top = 48;
-    keyLight.shadow.camera.bottom = -48;
+    keyLight.shadow.camera.far = 155;
+    keyLight.shadow.camera.left = -60;
+    keyLight.shadow.camera.right = 60;
+    keyLight.shadow.camera.top = 50;
+    keyLight.shadow.camera.bottom = -50;
     keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.025;
     this.scene.add(keyLight);
 
-    // Crisp cool rim backlight to separate silhouettes from the warm desktop
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
-    rimLight.position.set(-44, 24, -36);
+    // Crisp cool rim backlight opposite the sun to carve clean silhouettes
+    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.85);
+    rimLight.position.set(-48, 18, -32);
     this.scene.add(rimLight);
   }
 
   private setupPlayerBall(maxAniso: number): void {
     const ballTex = createStickyBallTexture(maxAniso);
     const coreGeo = new THREE.SphereGeometry(1, 28, 20);
-    const coreMat = new THREE.MeshStandardMaterial({
+    const coreMat = new THREE.MeshPhysicalMaterial({
       map: ballTex,
-      roughness: 0.28,
-      metalness: 0.08,
+      roughness: 0.26,
+      metalness: 0.06,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.16,
     });
     this.coreSphere = new THREE.Mesh(coreGeo, coreMat);
     this.coreSphere.castShadow = true;
@@ -379,12 +388,13 @@ export class StickyBallEngine {
     this.ballVisualRoot.add(this.ballPivot);
     this.scene.add(this.ballVisualRoot);
 
+    this.contactShadowTex = createContactShadowTexture();
     const shadowGeo = new THREE.PlaneGeometry(2.6, 2.6);
     const shadowMat = new THREE.MeshBasicMaterial({
-      map: createContactShadowTexture(),
+      map: this.contactShadowTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.68,
+      opacity: 0.78,
       polygonOffset: true,
       polygonOffsetFactor: -2,
     });
@@ -444,6 +454,24 @@ export class StickyBallEngine {
     if (this.ringInstanced.instanceColor) this.ringInstanced.instanceColor.needsUpdate = true;
     this.scene.add(this.ringInstanced);
 
+    // Single InstancedMesh for grounded Contact AO Shadows under all desk items (1 draw call!)
+    const itemShadowGeo = new THREE.PlaneGeometry(2.3, 2.3);
+    this.itemShadowMat = new THREE.MeshBasicMaterial({
+      map: this.contactShadowTex,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    this.itemShadowInstanced = new THREE.InstancedMesh(itemShadowGeo, this.itemShadowMat, MAX_RINGS);
+    this.itemShadowInstanced.frustumCulled = false;
+    for (let i = 0; i < MAX_RINGS; i++) {
+      this.itemShadowInstanced.setMatrixAt(i, _zeroMat);
+    }
+    this.itemShadowInstanced.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.itemShadowInstanced);
+
     // Single pooled InstancedMesh for ALL burst particles (1 draw call, zero GC!)
     const pGeo = new THREE.OctahedronGeometry(0.18, 0);
     const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -486,6 +514,7 @@ export class StickyBallEngine {
 
     for (let i = 0; i < MAX_RINGS; i++) {
       this.ringInstanced.setMatrixAt(i, _zeroMat);
+      this.itemShadowInstanced.setMatrixAt(i, _zeroMat);
     }
 
     let idCounter = 1;
@@ -504,6 +533,13 @@ export class StickyBallEngine {
 
       const myRingIdx = ringSlot++;
       this.ringInstanced.setColorAt(myRingIdx, _instColor.setHex(TIER_RING_COLORS[bp.tier]));
+
+      // Grounded Contact AO Shadow directly underneath each resting desk item
+      const shadowScale = Math.max(0.45, bp.pickupRadius * 1.15);
+      _instPos.set(x, surfaceY + 0.025, z);
+      _instScale.set(shadowScale, shadowScale, 1);
+      _instMat.compose(_instPos, _flatRingQuat, _instScale);
+      this.itemShadowInstanced.setMatrixAt(myRingIdx, _instMat);
 
       this.items.push({
         id: idCounter++,
@@ -670,6 +706,7 @@ export class StickyBallEngine {
 
     this.ringInstanced.instanceMatrix.needsUpdate = true;
     if (this.ringInstanced.instanceColor) this.ringInstanced.instanceColor.needsUpdate = true;
+    this.itemShadowInstanced.instanceMatrix.needsUpdate = true;
   }
 
   private getStaticSpawnHeight(x: number, z: number): number {
@@ -1332,7 +1369,7 @@ export class StickyBallEngine {
     this.contactShadow.position.set(this.ballPos.x, floorY + 0.04, this.ballPos.z);
     const heightAboveFloor = Math.max(0, this.ballPos.y - r - floorY);
     const shadowFade = THREE.MathUtils.clamp(1 - heightAboveFloor / 10, 0.2, 1);
-    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.68 * shadowFade;
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.78 * shadowFade;
 
     if (this.isCharging && this.dashCharge > 0.02) {
       this.chargeRing.visible = true;
@@ -1397,6 +1434,12 @@ export class StickyBallEngine {
             item.group.rotation.x = 0;
             item.group.rotation.z = 0;
             item.state = 'free';
+            const shadowScale = Math.max(0.45, item.blueprint.pickupRadius * 1.15);
+            _instPos.set(item.pos.x, landY + 0.025, item.pos.z);
+            _instScale.set(shadowScale, shadowScale, 1);
+            _instMat.compose(_instPos, _flatRingQuat, _instScale);
+            this.itemShadowInstanced.setMatrixAt(item.ringIndex, _instMat);
+            this.itemShadowInstanced.instanceMatrix.needsUpdate = true;
           }
         }
         item.group.position.copy(item.pos);
@@ -1477,6 +1520,8 @@ export class StickyBallEngine {
     item.state = 'attached';
     item.ringVisible = false;
     this.ringInstanced.setMatrixAt(item.ringIndex, _zeroMat);
+    this.itemShadowInstanced.setMatrixAt(item.ringIndex, _zeroMat);
+    this.itemShadowInstanced.instanceMatrix.needsUpdate = true;
 
     const oldDiameter = this.ballDiameterCm;
     const s = item.blueprint.effectiveSizeCm;
@@ -1814,21 +1859,26 @@ export class StickyBallEngine {
       this.scene.environment = null;
     }
 
+    this.skyDome.geometry.dispose();
+    (this.skyDome.material as THREE.Material).dispose();
+
     this.ringInstanced.geometry.dispose();
     this.ringMat.dispose();
     this.glowRingTex.dispose();
+    this.itemShadowInstanced.geometry.dispose();
+    this.itemShadowMat.dispose();
     this.particleInstanced.geometry.dispose();
     (this.particleInstanced.material as THREE.Material).dispose();
 
     this.coreSphere.geometry.dispose();
-    const coreMat = this.coreSphere.material as THREE.MeshStandardMaterial;
+    const coreMat = this.coreSphere.material as THREE.MeshPhysicalMaterial;
     coreMat.map?.dispose();
     coreMat.dispose();
 
     this.contactShadow.geometry.dispose();
     const shadowMat = this.contactShadow.material as THREE.MeshBasicMaterial;
-    shadowMat.map?.dispose();
     shadowMat.dispose();
+    this.contactShadowTex.dispose();
 
     this.chargeRing.geometry.dispose();
     this.chargeRingMat.dispose();
